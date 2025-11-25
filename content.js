@@ -1,26 +1,41 @@
 // Content Script - 极简 macOS 风格
-// 右侧边栏布局，支持上下文
+// 右侧边栏布局，支持上下文和多会话管理
 
 let chatContainer = null;
 let shadowRoot = null;
 let floatingButton = null;
-let conversationHistory = [];
+let conversationHistory = []; // 当前会话的对话历史
 let isLoading = false;
 let isSidebarOpen = false;
 let selectedContext = '';
+
+// 会话管理
+let sessions = [];
+let currentSessionId = null;
+const STORAGE_KEY = 'chat_agent_sessions';
 
 // 初始化
 function init() {
   document.addEventListener('mouseup', handleTextSelection);
   createChatContainer();
   
-  // 监听快捷键 Cmd+Shift+L (macOS) 或 Ctrl+Shift+L (Windows)
+  // 监听快捷键
   document.addEventListener('keydown', (e) => {
+    // Cmd+Shift+L / Ctrl+Shift+L - 打开/关闭侧边栏
     if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key === 'L') {
       e.preventDefault();
       toggleSidebar();
     }
+    
+    // Cmd+N / Ctrl+N - 新建会话（仅在侧边栏打开时）
+    if ((e.metaKey || e.ctrlKey) && e.key === 'n' && isSidebarOpen) {
+      e.preventDefault();
+      createNewSession();
+    }
   });
+  
+  // 加载会话
+  loadSessions();
 }
 
 // 处理文本选择
@@ -89,11 +104,25 @@ function createChatContainer() {
   sidebar.className = 'chat-sidebar';
   sidebar.innerHTML = `
     <div class="sidebar-header">
-      <div class="header-title">
-        <span>AI Assistant</span>
+      <div class="session-info">
+        <button class="session-menu-btn" id="session-menu-btn" title="会话管理">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+            <rect x="3" y="3" width="7" height="7" rx="1"></rect>
+            <rect x="14" y="3" width="7" height="7" rx="1"></rect>
+            <rect x="14" y="14" width="7" height="7" rx="1"></rect>
+            <rect x="3" y="14" width="7" height="7" rx="1"></rect>
+          </svg>
+        </button>
+        <span class="session-title" id="session-title">新对话</span>
+        <button class="icon-btn new-session-btn" id="new-session-btn" title="新建会话 (⌘N)">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+            <line x1="12" y1="5" x2="12" y2="19"></line>
+            <line x1="5" y1="12" x2="19" y2="12"></line>
+          </svg>
+        </button>
       </div>
       <div class="header-actions">
-        <button class="icon-btn clear-btn" title="清除对话 (⌘⌫)">
+        <button class="icon-btn clear-btn" title="清除当前对话">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
             <polyline points="3 6 5 6 21 6"></polyline>
             <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
@@ -105,6 +134,22 @@ function createChatContainer() {
             <line x1="6" y1="6" x2="18" y2="18"></line>
           </svg>
         </button>
+      </div>
+    </div>
+    
+    <!-- 会话列表面板 -->
+    <div class="session-panel" id="session-panel" style="display: none;">
+      <div class="session-panel-header">
+        <span>所有会话</span>
+        <button class="icon-btn" id="close-session-panel">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+      <div class="session-list" id="session-list">
+        <!-- 会话列表将动态生成 -->
       </div>
     </div>
     
@@ -162,11 +207,17 @@ function bindChatEvents() {
   const sendBtn = shadowRoot.querySelector('.send-btn');
   const input = shadowRoot.querySelector('.chat-input');
   const removeContextBtn = shadowRoot.querySelector('.remove-context-btn');
+  const newSessionBtn = shadowRoot.querySelector('#new-session-btn');
+  const sessionMenuBtn = shadowRoot.querySelector('#session-menu-btn');
+  const closeSessionPanel = shadowRoot.querySelector('#close-session-panel');
   
   closeBtn.addEventListener('click', closeSidebar);
-  clearBtn.addEventListener('click', clearConversation);
+  clearBtn.addEventListener('click', clearCurrentSession);
   sendBtn.addEventListener('click', () => sendMessage());
   removeContextBtn.addEventListener('click', removeContext);
+  newSessionBtn.addEventListener('click', createNewSession);
+  sessionMenuBtn.addEventListener('click', toggleSessionPanel);
+  closeSessionPanel.addEventListener('click', toggleSessionPanel);
   
   // 键盘事件
   input.addEventListener('keydown', (e) => {
@@ -206,7 +257,9 @@ function toggleSidebar() {
   if (isSidebarOpen) {
     closeSidebar();
   } else {
-    openChatPanel();
+    // 获取当前选中的文本
+    const selectedText = window.getSelection().toString().trim();
+    openChatPanel(selectedText);
   }
 }
 
@@ -215,8 +268,11 @@ function openChatPanel(selectedText = '') {
   chatContainer.classList.add('show');
   isSidebarOpen = true;
   
-  // 添加页面遮罩效果
-  document.body.style.overflow = 'hidden';
+  // 禁止页面滚动，但保持位置
+  const scrollY = window.scrollY;
+  document.body.style.position = 'fixed';
+  document.body.style.top = `-${scrollY}px`;
+  document.body.style.width = '100%';
   
   const input = shadowRoot.querySelector('.chat-input');
   
@@ -242,7 +298,13 @@ function openChatPanel(selectedText = '') {
 function closeSidebar() {
   chatContainer.classList.remove('show');
   isSidebarOpen = false;
-  document.body.style.overflow = '';
+  
+  // 恢复页面滚动
+  const scrollY = document.body.style.top;
+  document.body.style.position = '';
+  document.body.style.top = '';
+  document.body.style.width = '';
+  window.scrollTo(0, parseInt(scrollY || '0') * -1);
 }
 
 // 显示上下文横幅
@@ -262,8 +324,10 @@ function removeContext() {
   banner.style.display = 'none';
 }
 
-// 清除对话
-function clearConversation() {
+// 清除当前会话对话
+function clearCurrentSession() {
+  if (!confirm('确定要清除当前对话吗？')) return;
+  
   conversationHistory = [];
   selectedContext = '';
   
@@ -278,6 +342,289 @@ function clearConversation() {
   `;
   
   removeContext();
+  
+  // 更新当前会话
+  if (currentSessionId) {
+    const session = sessions.find(s => s.id === currentSessionId);
+    if (session) {
+      session.messages = [];
+      session.updatedAt = Date.now();
+      saveSessions();
+    }
+  }
+}
+
+// ========== 会话管理函数 ==========
+
+// 生成会话 ID
+function generateSessionId() {
+  return 'session_' + Date.now() + '_' + Math.random().toString(36).substr(2, 9);
+}
+
+// 生成会话标题
+function generateSessionTitle(messages) {
+  if (messages.length === 0) return '新对话';
+  
+  const firstUserMsg = messages.find(m => m.role === 'user');
+  if (firstUserMsg) {
+    const title = firstUserMsg.content.substring(0, 20);
+    return title + (firstUserMsg.content.length > 20 ? '...' : '');
+  }
+  
+  return '新对话';
+}
+
+// 加载会话
+async function loadSessions() {
+  try {
+    const result = await chrome.storage.local.get(STORAGE_KEY);
+    if (result[STORAGE_KEY]) {
+      sessions = result[STORAGE_KEY];
+    }
+    
+    // 如果没有会话，创建一个
+    if (sessions.length === 0) {
+      createNewSession();
+    } else {
+      // 加载最后使用的会话
+      const lastSession = sessions[sessions.length - 1];
+      switchToSession(lastSession.id);
+    }
+  } catch (error) {
+    console.error('加载会话失败:', error);
+    createNewSession();
+  }
+}
+
+// 保存会话
+async function saveSessions() {
+  try {
+    await chrome.storage.local.set({ [STORAGE_KEY]: sessions });
+  } catch (error) {
+    console.error('保存会话失败:', error);
+  }
+}
+
+// 创建新会话
+function createNewSession() {
+  const newSession = {
+    id: generateSessionId(),
+    title: '新对话',
+    messages: [],
+    createdAt: Date.now(),
+    updatedAt: Date.now()
+  };
+  
+  sessions.push(newSession);
+  switchToSession(newSession.id);
+  saveSessions();
+  renderSessionList();
+}
+
+// 切换会话
+function switchToSession(sessionId) {
+  const session = sessions.find(s => s.id === sessionId);
+  if (!session) return;
+  
+  // 保存当前会话
+  if (currentSessionId) {
+    const currentSession = sessions.find(s => s.id === currentSessionId);
+    if (currentSession) {
+      currentSession.messages = conversationHistory;
+      currentSession.updatedAt = Date.now();
+    }
+  }
+  
+  // 切换到新会话
+  currentSessionId = session.id;
+  conversationHistory = [...session.messages];
+  
+  // 更新 UI
+  updateSessionTitle(session.title);
+  renderMessages();
+  saveSessions();
+  
+  // 关闭会话面板
+  const panel = shadowRoot.querySelector('#session-panel');
+  if (panel) panel.style.display = 'none';
+}
+
+// 删除会话
+function deleteSession(sessionId) {
+  if (sessions.length === 1) {
+    alert('至少需要保留一个会话');
+    return;
+  }
+  
+  if (!confirm('确定要删除这个会话吗？')) return;
+  
+  const index = sessions.findIndex(s => s.id === sessionId);
+  if (index === -1) return;
+  
+  sessions.splice(index, 1);
+  
+  // 如果删除的是当前会话，切换到另一个
+  if (sessionId === currentSessionId) {
+    const newSession = sessions[Math.max(0, index - 1)];
+    switchToSession(newSession.id);
+  }
+  
+  saveSessions();
+  renderSessionList();
+}
+
+// 重命名会话
+function renameSession(sessionId, newTitle) {
+  const session = sessions.find(s => s.id === sessionId);
+  if (!session) return;
+  
+  session.title = newTitle || '新对话';
+  session.updatedAt = Date.now();
+  
+  if (sessionId === currentSessionId) {
+    updateSessionTitle(session.title);
+  }
+  
+  saveSessions();
+  renderSessionList();
+}
+
+// 更新会话标题
+function updateSessionTitle(title) {
+  const titleEl = shadowRoot.querySelector('#session-title');
+  if (titleEl) {
+    titleEl.textContent = title;
+  }
+}
+
+// 切换会话面板
+function toggleSessionPanel() {
+  const panel = shadowRoot.querySelector('#session-panel');
+  if (!panel) return;
+  
+  if (panel.style.display === 'none') {
+    renderSessionList();
+    panel.style.display = 'block';
+  } else {
+    panel.style.display = 'none';
+  }
+}
+
+// 渲染会话列表
+function renderSessionList() {
+  const listEl = shadowRoot.querySelector('#session-list');
+  if (!listEl) return;
+  
+  listEl.innerHTML = sessions.map(session => {
+    const isActive = session.id === currentSessionId;
+    const date = new Date(session.updatedAt).toLocaleString('zh-CN', {
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit'
+    });
+    
+    return `
+      <div class="session-item ${isActive ? 'active' : ''}" data-id="${session.id}">
+        <div class="session-item-content">
+          <div class="session-item-title">${escapeHtml(session.title)}</div>
+          <div class="session-item-meta">
+            <span>${session.messages.length} 条消息</span>
+            <span>·</span>
+            <span>${date}</span>
+          </div>
+        </div>
+        <div class="session-item-actions">
+          <button class="icon-btn rename-session-btn" title="重命名" data-id="${session.id}">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+              <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path>
+              <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path>
+            </svg>
+          </button>
+          <button class="icon-btn delete-session-btn" title="删除" data-id="${session.id}">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+              <polyline points="3 6 5 6 21 6"></polyline>
+              <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+            </svg>
+          </button>
+        </div>
+      </div>
+    `;
+  }).join('');
+  
+  // 绑定事件
+  listEl.querySelectorAll('.session-item').forEach(item => {
+    const sessionId = item.dataset.id;
+    
+    item.addEventListener('click', (e) => {
+      if (e.target.closest('.session-item-actions')) return;
+      switchToSession(sessionId);
+    });
+  });
+  
+  listEl.querySelectorAll('.rename-session-btn').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const sessionId = btn.dataset.id;
+      const session = sessions.find(s => s.id === sessionId);
+      if (session) {
+        const newTitle = prompt('输入新标题:', session.title);
+        if (newTitle && newTitle.trim()) {
+          renameSession(sessionId, newTitle.trim());
+        }
+      }
+    });
+  });
+  
+  listEl.querySelectorAll('.delete-session-btn').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      deleteSession(btn.dataset.id);
+    });
+  });
+}
+
+// 渲染消息列表
+function renderMessages() {
+  const messagesContainer = shadowRoot.querySelector('#chat-messages');
+  messagesContainer.innerHTML = '';
+  
+  if (conversationHistory.length === 0) {
+    messagesContainer.innerHTML = `
+      <div class="empty-state">
+        <div class="empty-icon">💬</div>
+        <div class="empty-title">开始对话</div>
+        <div class="empty-hint">选择网页文字或直接输入问题</div>
+        <div class="empty-shortcut">快捷键: ⌘⇧L</div>
+      </div>
+    `;
+  } else {
+    conversationHistory.forEach(msg => {
+      if (msg.role === 'user') {
+        const messageDiv = document.createElement('div');
+        messageDiv.className = 'message user-message';
+        
+        const contentDiv = document.createElement('div');
+        contentDiv.className = 'message-content';
+        contentDiv.textContent = msg.content;
+        
+        messageDiv.appendChild(contentDiv);
+        messagesContainer.appendChild(messageDiv);
+      } else if (msg.role === 'assistant') {
+        const messageDiv = document.createElement('div');
+        messageDiv.className = 'message assistant-message';
+        
+        const contentDiv = document.createElement('div');
+        contentDiv.className = 'message-content';
+        contentDiv.innerHTML = renderMarkdown(msg.content);
+        
+        messageDiv.appendChild(contentDiv);
+        messagesContainer.appendChild(messageDiv);
+      }
+    });
+  }
+  
+  messagesContainer.scrollTop = messagesContainer.scrollHeight;
 }
 
 // 发送消息
@@ -331,6 +678,23 @@ async function sendMessage() {
     if (response.success) {
       conversationHistory.push({ role: 'assistant', content: response.data.content });
       updateMessage(loadingId, response.data.content);
+      
+      // 保存到当前会话
+      if (currentSessionId) {
+        const session = sessions.find(s => s.id === currentSessionId);
+        if (session) {
+          session.messages = conversationHistory;
+          session.updatedAt = Date.now();
+          
+          // 自动更新标题（仅首次对话）
+          if (session.title === '新对话' && conversationHistory.length >= 2) {
+            session.title = generateSessionTitle(conversationHistory);
+            updateSessionTitle(session.title);
+          }
+          
+          saveSessions();
+        }
+      }
     } else {
       updateMessage(loadingId, `错误: ${response.error}`, true);
     }
@@ -487,16 +851,53 @@ function getChatStyles() {
       display: flex;
       justify-content: space-between;
       align-items: center;
-      padding: 16px 20px;
+      padding: 12px 16px;
       border-bottom: 0.5px solid #e5e5e5;
       background: #fafafa;
     }
     
-    .header-title {
-      font-size: 15px;
+    .session-info {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex: 1;
+      min-width: 0;
+    }
+    
+    .session-menu-btn {
+      width: 32px;
+      height: 32px;
+      border: none;
+      background: transparent;
+      border-radius: 6px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #86868b;
+      transition: all 0.2s;
+      flex-shrink: 0;
+    }
+    
+    .session-menu-btn:hover {
+      background: #e5e5e5;
+      color: #1d1d1f;
+    }
+    
+    .session-title {
+      font-size: 14px;
       font-weight: 600;
       color: #1d1d1f;
       letter-spacing: -0.01em;
+      flex: 1;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    
+    .new-session-btn {
+      width: 28px !important;
+      height: 28px !important;
     }
     
     .header-actions {
@@ -819,6 +1220,120 @@ function getChatStyles() {
     
     .send-btn:active {
       transform: translateY(0);
+    }
+    
+    /* 会话面板 */
+    .session-panel {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      background: #ffffff;
+      z-index: 10;
+      display: flex;
+      flex-direction: column;
+    }
+    
+    .session-panel-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 16px 20px;
+      border-bottom: 0.5px solid #e5e5e5;
+      background: #fafafa;
+      font-size: 15px;
+      font-weight: 600;
+      color: #1d1d1f;
+    }
+    
+    .session-list {
+      flex: 1;
+      overflow-y: auto;
+      padding: 8px;
+    }
+    
+    .session-list::-webkit-scrollbar {
+      width: 8px;
+    }
+    
+    .session-list::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    
+    .session-list::-webkit-scrollbar-thumb {
+      background: #d1d1d6;
+      border-radius: 4px;
+    }
+    
+    .session-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 12px 16px;
+      margin-bottom: 4px;
+      border-radius: 8px;
+      cursor: pointer;
+      transition: background 0.2s;
+      gap: 12px;
+    }
+    
+    .session-item:hover {
+      background: #f5f5f7;
+    }
+    
+    .session-item.active {
+      background: #e3f2fd;
+    }
+    
+    .session-item-content {
+      flex: 1;
+      min-width: 0;
+    }
+    
+    .session-item-title {
+      font-size: 14px;
+      font-weight: 500;
+      color: #1d1d1f;
+      margin-bottom: 4px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    
+    .session-item-meta {
+      font-size: 11px;
+      color: #86868b;
+      display: flex;
+      gap: 6px;
+    }
+    
+    .session-item-actions {
+      display: none;
+      gap: 4px;
+      flex-shrink: 0;
+    }
+    
+    .session-item:hover .session-item-actions {
+      display: flex;
+    }
+    
+    .session-item-actions .icon-btn {
+      width: 24px !important;
+      height: 24px !important;
+      opacity: 0.6;
+    }
+    
+    .session-item-actions .icon-btn:hover {
+      opacity: 1;
+    }
+    
+    .rename-session-btn:hover {
+      color: #007aff;
+    }
+    
+    .delete-session-btn:hover {
+      color: #ef4444;
     }
   `;
 }
