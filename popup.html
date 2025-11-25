@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Chat Agent</title>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+
+    body {
+      width: 320px;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, sans-serif;
+      background: #ffffff;
+      color: #1d1d1f;
+    }
+
+    .container {
+      padding: 20px;
+    }
+
+    .header {
+      text-align: center;
+      margin-bottom: 20px;
+      padding-bottom: 20px;
+      border-bottom: 0.5px solid #e5e5e5;
+    }
+
+    .logo {
+      font-size: 42px;
+      margin-bottom: 12px;
+    }
+
+    h1 {
+      font-size: 19px;
+      font-weight: 600;
+      margin-bottom: 4px;
+      color: #1d1d1f;
+      letter-spacing: -0.02em;
+    }
+
+    .version {
+      font-size: 12px;
+      color: #86868b;
+      font-weight: 400;
+    }
+
+    .status {
+      padding: 12px 16px;
+      border-radius: 10px;
+      font-size: 13px;
+      margin-bottom: 16px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-weight: 500;
+    }
+
+    .status.configured {
+      background: #e8f5e9;
+      color: #2e7d32;
+    }
+
+    .status.not-configured {
+      background: #fff3e0;
+      color: #e65100;
+    }
+
+    .status-icon {
+      font-size: 16px;
+    }
+
+    .info-card {
+      background: #f5f5f7;
+      border-radius: 12px;
+      padding: 16px;
+      margin-bottom: 16px;
+    }
+
+    .info-title {
+      font-size: 13px;
+      font-weight: 600;
+      margin-bottom: 10px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      color: #1d1d1f;
+    }
+
+    .info-text {
+      font-size: 12px;
+      line-height: 1.6;
+      color: #6e6e73;
+      list-style: none;
+    }
+
+    .info-text li {
+      margin-bottom: 6px;
+      padding-left: 16px;
+      position: relative;
+    }
+
+    .info-text li:before {
+      content: "•";
+      position: absolute;
+      left: 4px;
+      color: #007aff;
+    }
+
+    .btn {
+      width: 100%;
+      padding: 12px;
+      background: #007aff;
+      color: white;
+      border: none;
+      border-radius: 10px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+      font-family: inherit;
+      letter-spacing: -0.01em;
+    }
+
+    .btn:hover {
+      background: #0051d5;
+      transform: translateY(-1px);
+      box-shadow: 0 4px 12px rgba(0, 122, 255, 0.25);
+    }
+
+    .btn:active {
+      transform: translateY(0);
+    }
+
+    .shortcut {
+      background: #f5f5f7;
+      padding: 3px 8px;
+      border-radius: 4px;
+      font-family: 'SF Mono', Monaco, monospace;
+      font-size: 11px;
+      color: #6e6e73;
+      margin-left: auto;
+    }
+
+    .footer {
+      text-align: center;
+      font-size: 11px;
+      color: #c7c7cc;
+      margin-top: 16px;
+      padding-top: 16px;
+      border-top: 0.5px solid #e5e5e5;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <div class="logo">💬</div>
+      <h1>AI Assistant</h1>
+      <div class="version">v1.0.0</div>
+    </div>
+
+    <div class="status" id="status">
+      <span class="status-icon" id="status-icon">⏳</span>
+      <span id="status-text">检查配置中...</span>
+    </div>
+
+    <div class="info-card" id="provider-info" style="padding: 10px 16px; margin-bottom: 16px; display: flex; align-items: center; gap: 8px; font-size: 12px; color: #6e6e73;">
+      <span>加载中...</span>
+    </div>
+
+    <div class="info-card">
+      <div class="info-title">
+        <span>💡</span>
+        <span>使用方法</span>
+        <span class="shortcut">⌘⇧L</span>
+      </div>
+      <ul class="info-text">
+        <li>在网页选中文字</li>
+        <li>点击"Ask AI"按钮</li>
+        <li>或使用快捷键打开侧边栏</li>
+        <li>支持上下文连续对话</li>
+      </ul>
+    </div>
+
+    <button class="btn" id="settings-btn">
+      打开设置
+    </button>
+
+    <div class="footer">
+      Powered by Azure OpenAI
+    </div>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>

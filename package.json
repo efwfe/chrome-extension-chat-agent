@@ -1,0 +1,16 @@
+{
+  "name": "chat-agent-extension",
+  "version": "1.0.0",
+  "description": "Chrome extension with Azure OpenAI integration",
+  "scripts": {
+    "build": "echo 'No build step required for now'"
+  },
+  "keywords": ["chrome-extension", "azure-openai", "ai-assistant"],
+  "author": "",
+  "license": "MIT",
+  "dependencies": {
+    "marked": "^11.1.1",
+    "dompurify": "^3.0.8"
+  }
+}
+
